@@ -35,6 +35,8 @@
         "title": "Octoplus options",
         "data": {
           "auto_scratch": "Scratch the scratchcard automatically",
+          "auto_scratch_window_start": "Auto-scratch: window start",
+          "auto_scratch_window_end": "Auto-scratch: window end",
           "auto_claim": "Claim scratchcard prizes automatically",
           "scan_interval_minutes": "Check every (minutes)",
           "notify_service": "Notify service (optional)",
@@ -46,7 +48,10 @@
         "data_description": {
           "notify_service": "e.g. notify.mobile_app_chris_phone. Leave blank to use the octoplus_* events in your own automations instead.",
           "auto_book_happy_hour": "Books the earliest available slot inside the time window once slots are announced (usually Thursdays), if you have tokens. Checks every 10 minutes until booked.",
-          "scan_interval_minutes": "1–1440. Each check makes about 5 requests to Octopus; very short intervals may get rate-limited."
+          "scan_interval_minutes": "1–1440. Each check makes about 5 requests to Octopus; very short intervals may get rate-limited.",
+          "auto_scratch": "Scratches once a day at a random time inside the window below, while there is an unscratched card. A new random time is picked each day.",
+          "auto_scratch_window_start": "Default 08:00. If the window is missed (e.g. HA was off), it waits for the next day’s window.",
+          "auto_scratch_window_end": "Default 12:00."
         }
       }
     }
@@ -96,6 +101,9 @@
       },
       "spin": {
         "name": "Spin wheel"
+      },
+      "claim_prize": {
+        "name": "Claim scratchcard prize"
       }
     },
     "binary_sensor": {

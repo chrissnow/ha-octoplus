@@ -1,15 +1,17 @@
 """Coordinator: polls Octoplus, auto-scratches/claims, fires events."""
 from __future__ import annotations
 
-from datetime import time, timedelta
+from datetime import date, datetime, time, timedelta
 import logging
+import random
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -25,6 +27,8 @@ from .const import (
     CONF_HH_WINDOW_START,
     CONF_NOTIFY,
     CONF_SCAN_MINUTES,
+    CONF_SCRATCH_WINDOW_END,
+    CONF_SCRATCH_WINDOW_START,
     DEFAULT_AUTO_BOOK_HH,
     DEFAULT_AUTO_CLAIM,
     DEFAULT_AUTO_SCRATCH,
@@ -32,6 +36,8 @@ from .const import (
     DEFAULT_HH_WINDOW_END,
     DEFAULT_HH_WINDOW_START,
     DEFAULT_SCAN_MINUTES,
+    DEFAULT_SCRATCH_WINDOW_END,
+    DEFAULT_SCRATCH_WINDOW_START,
     DOMAIN,
     EVENT_HH_BOOKED,
     EVENT_HH_RESTOCKED,
@@ -92,6 +98,13 @@ class OctoplusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_get_clientsession(hass), entry.data["api_key"], self.account
         )
         self.auto_scratch = opts.get(CONF_AUTO_SCRATCH, DEFAULT_AUTO_SCRATCH)
+        self.scratch_window = (
+            _parse_time(opts.get(CONF_SCRATCH_WINDOW_START), DEFAULT_SCRATCH_WINDOW_START),
+            _parse_time(opts.get(CONF_SCRATCH_WINDOW_END), DEFAULT_SCRATCH_WINDOW_END),
+        )
+        self._scratch_targets: dict[date, datetime] = {}
+        self._unsub_scratch: CALLBACK_TYPE | None = None
+        self.next_auto_scratch: datetime | None = None
         self.auto_claim = opts.get(CONF_AUTO_CLAIM, DEFAULT_AUTO_CLAIM)
         self.auto_spin = opts.get(CONF_AUTO_SPIN, DEFAULT_AUTO_SPIN)
         self.notify_service: str = (opts.get(CONF_NOTIFY) or "").strip()
@@ -179,6 +192,17 @@ class OctoplusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if from_button:
             await self.async_request_refresh()
         return card
+
+    async def async_claim_scratch_prize(self) -> None:
+        """Claim the offer won on the current scratchcard (the manual alternative to auto-claim)."""
+        card = ((self.data or {}).get("scratch") or {}).get("scratchcard") or {}
+        offer = card.get("offer")
+        if card.get("status") != "PRIZE_NOT_YET_CLAIMED" or not offer:
+            raise OctoplusError("No scratchcard prize waiting to be claimed")
+        if not await self._claim(offer):
+            raise OctoplusError(f"Could not claim {describe_offer(offer)}")
+        await self._notify("Octoplus prize claimed", describe_offer(offer))
+        await self.async_request_refresh()
 
     async def async_claim_offer(self, slug: str) -> dict[str, Any]:
         """Claim an offer by slug; returns the reward (with voucher codes) if found."""
@@ -359,6 +383,66 @@ class OctoplusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else self._normal_interval
         )
 
+    # ------------------------------------------------------------ auto-scratch timing
+
+    def _scratch_bounds(self, day: date) -> tuple[datetime, datetime]:
+        tz = dt_util.get_default_time_zone()
+        start_t, end_t = self.scratch_window
+        start = datetime.combine(day, start_t, tzinfo=tz)
+        end = datetime.combine(day, end_t, tzinfo=tz)
+        if end <= start:  # nonsense/overnight window: run to end of day
+            end = datetime.combine(day, time(23, 59, 59), tzinfo=tz)
+        return start, end
+
+    def _scratch_target(self, day: date) -> datetime:
+        """Random time inside the scratch window for this day (fixed once picked)."""
+        if day not in self._scratch_targets:
+            start, end = self._scratch_bounds(day)
+            secs = int((end - start).total_seconds())
+            self._scratch_targets = {
+                d: t for d, t in self._scratch_targets.items() if d >= day - timedelta(days=1)
+            }
+            self._scratch_targets[day] = start + timedelta(seconds=int(random.random() * secs))
+        return self._scratch_targets[day]
+
+    def _scratch_due(self) -> bool:
+        now = dt_util.now()
+        _, end = self._scratch_bounds(now.date())
+        return self._scratch_target(now.date()) <= now <= end
+
+    def _next_scratch_time(self) -> datetime:
+        now = dt_util.now()
+        today = self._scratch_target(now.date())
+        if today > now:
+            return today
+        return self._scratch_target(now.date() + timedelta(days=1))
+
+    def _cancel_scratch_timer(self) -> None:
+        if self._unsub_scratch:
+            self._unsub_scratch()
+            self._unsub_scratch = None
+        self.next_auto_scratch = None
+
+    def _schedule_scratch(self) -> None:
+        """Wake up at the next random scratch time rather than waiting for a poll."""
+        when = self._next_scratch_time()
+        if self._unsub_scratch and self.next_auto_scratch == when:
+            return
+        self._cancel_scratch_timer()
+        self.next_auto_scratch = when
+        _LOGGER.debug("Octoplus %s: auto-scratch scheduled for %s", self.account, when)
+
+        @callback
+        def _fire(_now: datetime) -> None:
+            self._unsub_scratch = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        self._unsub_scratch = async_track_point_in_time(self.hass, _fire, when)
+
+    async def async_shutdown(self) -> None:
+        self._cancel_scratch_timer()
+        await super().async_shutdown()
+
     # ------------------------------------------------------------ update
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -373,10 +457,16 @@ class OctoplusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"{self.account} is not enrolled in Octoplus")
 
             sc = data["octoplusActiveScratchcardData"]
-            if self.auto_scratch and sc["activeSession"] and sc["scratchcard"] is None:
+            pending = sc["activeSession"] and sc["scratchcard"] is None
+            if not (self.auto_scratch and pending):
+                self._cancel_scratch_timer()
+            if self.auto_scratch and pending and self._scratch_due():
+                self._cancel_scratch_timer()
                 sc["scratchcard"] = await self.async_scratch(
                     sc["activeSession"]["externalReference"]
                 )
+            elif self.auto_scratch and pending:
+                self._schedule_scratch()
             elif (
                 self.auto_claim
                 and sc["scratchcard"]

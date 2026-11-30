@@ -4,6 +4,8 @@ DOMAIN = "octoplus"
 
 CONF_ACCOUNT = "account_number"
 CONF_AUTO_SCRATCH = "auto_scratch"
+CONF_SCRATCH_WINDOW_START = "auto_scratch_window_start"
+CONF_SCRATCH_WINDOW_END = "auto_scratch_window_end"
 CONF_AUTO_CLAIM = "auto_claim"
 CONF_AUTO_SPIN = "auto_spin"
 CONF_AUTO_BOOK_HH = "auto_book_happy_hour"
@@ -13,6 +15,8 @@ CONF_SCAN_MINUTES = "scan_interval_minutes"
 CONF_NOTIFY = "notify_service"
 
 DEFAULT_AUTO_SCRATCH = False
+DEFAULT_SCRATCH_WINDOW_START = "08:00:00"
+DEFAULT_SCRATCH_WINDOW_END = "12:00:00"
 DEFAULT_AUTO_CLAIM = False
 DEFAULT_AUTO_SPIN = False
 DEFAULT_AUTO_BOOK_HH = False

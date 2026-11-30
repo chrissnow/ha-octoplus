@@ -47,7 +47,16 @@ async def test_config_flow(hass: HomeAssistant):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {"api_key": "sk_live_x", "account_number": "a-1d6e1e1a"})
     assert r["type"] == "create_entry" and r["data"]["account_number"] == "A-1D6E1E1A"
 
-async def test_setup_scratch_claim(hass: HomeAssistant):
+def _local(hass, h, m=0, day=0):
+    from homeassistant.util import dt as dt_util
+    base = dt_util.now().replace(hour=h, minute=m, second=0, microsecond=0)
+    return base + timedelta(days=day)
+
+
+async def test_setup_scratch_claim(hass: HomeAssistant, freezer):
+    from custom_components.octoplus import coordinator as C
+    freezer.move_to(_local(hass, 9))  # inside the default 08:00–12:00 window
+    rnd = patch.object(C.random, "random", return_value=0.0); rnd.start()
     calls = []
     hass.services.async_register("notify", "phone", lambda c: calls.append(c.data))
     entry = MockConfigEntry(domain=DOMAIN, unique_id="A-1", data={"api_key": "k", "account_number": "A-1"},
@@ -78,6 +87,7 @@ async def test_setup_scratch_claim(hass: HomeAssistant):
     assert any("ABC123" in c["message"] for c in calls)
     assert hass.states.get("sensor.octoplus_a_1_rewards").state == "1"
     assert hass.states.get("sensor.octoplus_a_1_scratchcard").state == "prize_claimed"
+    rnd.stop()
 
 async def test_defaults_off_no_scratch(hass: HomeAssistant):
     entry = MockConfigEntry(domain=DOMAIN, unique_id="A-2", data={"api_key": "k", "account_number": "A-2"})
@@ -106,7 +116,7 @@ async def test_offers_attrs_service_and_old_button_cleanup(hass: HomeAssistant):
          patch.object(A.OctoplusApi, "claim", AsyncMock(return_value="7")) as cl:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        assert not [e for e in er.async_entries_for_config_entry(reg, entry.entry_id) if "_claim_" in e.unique_id]
+        assert not [e for e in er.async_entries_for_config_entry(reg, entry.entry_id) if "_claim_" in e.unique_id and e.unique_id != "A-3_claim_prize"]
         attrs = hass.states.get("sensor.octoplus_a_3_offers").attributes
         assert attrs["config_entry_id"] == entry.entry_id
         by = {o["slug"]: o for o in attrs["offers"]}
@@ -420,3 +430,73 @@ async def test_options_allow_one_minute(hass: HomeAssistant):
         r = await hass.config_entries.options.async_configure(r["flow_id"], {"scan_interval_minutes": 1})
         await hass.async_block_till_done()
     assert r["type"] == "create_entry" and entry.options["scan_interval_minutes"] == 1
+
+
+async def test_auto_scratch_waits_for_random_time_in_window(hass: HomeAssistant, freezer):
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from custom_components.octoplus import coordinator as C
+    freezer.move_to(_local(hass, 7))  # before the window
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="A-9", data={"api_key": "k", "account_number": "A-9"},
+                            options={"auto_scratch": True})
+    entry.add_to_hass(hass)
+    card = {"externalReference": "2", "status": "DID_NOT_WIN", "offer": None, "prize": None}
+    with patch.object(A.OctoplusApi, "status", AsyncMock(return_value=status())), \
+         patch.object(C.random, "random", return_value=0.5), \
+         patch.object(A.OctoplusApi, "scratch", AsyncMock(return_value=card)) as sc:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        sc.assert_not_awaited()
+        coord = entry.runtime_data
+        target = coord.next_auto_scratch
+        assert target == _local(hass, 10)  # halfway through 08:00–12:00
+        assert hass.states.get("sensor.octoplus_a_9_scratchcard").attributes["auto_scratch_at"] == target.isoformat()
+        # just before: nothing
+        freezer.move_to(target - timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        sc.assert_not_awaited()
+        # at the target the timer refreshes and scratches
+        freezer.move_to(target + timedelta(seconds=1))
+        async_fire_time_changed(hass, target + timedelta(seconds=1))
+        await hass.async_block_till_done()
+        sc.assert_awaited_once()
+        assert coord.next_auto_scratch is None
+
+
+async def test_auto_scratch_after_window_waits_for_tomorrow(hass: HomeAssistant, freezer):
+    from custom_components.octoplus import coordinator as C
+    freezer.move_to(_local(hass, 13))  # after today's window
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="A-8", data={"api_key": "k", "account_number": "A-8"},
+                            options={"auto_scratch": True, "auto_scratch_window_start": "08:00:00", "auto_scratch_window_end": "09:00:00"})
+    entry.add_to_hass(hass)
+    with patch.object(A.OctoplusApi, "status", AsyncMock(return_value=status())), \
+         patch.object(C.random, "random", return_value=0.0), \
+         patch.object(A.OctoplusApi, "scratch", AsyncMock()) as sc:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    sc.assert_not_awaited()
+    assert entry.runtime_data.next_auto_scratch == _local(hass, 8, day=1)
+
+
+async def test_claim_prize_button(hass: HomeAssistant):
+    from homeassistant.helpers import entity_registry as er
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="A-7", data={"api_key": "k", "account_number": "A-7"})
+    entry.add_to_hass(hass)
+    won = {"externalReference": "2", "status": "PRIZE_NOT_YET_CLAIMED", "offer": OFFER, "prize": {"__typename": "OctoplusOfferType", **OFFER}}
+    st = AsyncMock(return_value=status(won))
+    with patch.object(A.OctoplusApi, "status", st), \
+         patch.object(A.OctoplusApi, "claim", AsyncMock(return_value="99")) as cl:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        cl.assert_not_awaited()  # auto-claim off
+        btn = hass.states.get("button.octoplus_a_7_claim_scratchcard_prize")
+        assert btn.state != "unavailable" and "Free coffee" in btn.attributes["prize"]
+        st.return_value = status(dict(won, status="PRIZE_CLAIMED"))
+        await hass.services.async_call("button", "press", {"entity_id": btn.entity_id}, blocking=True)
+        await hass.async_block_till_done()
+        cl.assert_awaited_once_with("free-coffee")
+        assert hass.states.get(btn.entity_id).state == "unavailable"
+        # turning auto-claim on removes the button
+        hass.config_entries.async_update_entry(entry, options={"auto_claim": True})
+        await hass.async_block_till_done()
+    assert er.async_get(hass).async_get("button.octoplus_a_7_claim_scratchcard_prize") is None

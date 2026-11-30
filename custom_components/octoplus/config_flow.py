@@ -23,6 +23,8 @@ from .const import (
     CONF_HH_WINDOW_START,
     CONF_NOTIFY,
     CONF_SCAN_MINUTES,
+    CONF_SCRATCH_WINDOW_END,
+    CONF_SCRATCH_WINDOW_START,
     DEFAULT_AUTO_BOOK_HH,
     DEFAULT_AUTO_CLAIM,
     DEFAULT_AUTO_SCRATCH,
@@ -30,6 +32,8 @@ from .const import (
     DEFAULT_HH_WINDOW_END,
     DEFAULT_HH_WINDOW_START,
     DEFAULT_SCAN_MINUTES,
+    DEFAULT_SCRATCH_WINDOW_END,
+    DEFAULT_SCRATCH_WINDOW_START,
     DOMAIN,
 )
 
@@ -114,6 +118,14 @@ class OctoplusOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_AUTO_SCRATCH, default=o.get(CONF_AUTO_SCRATCH, DEFAULT_AUTO_SCRATCH)
                     ): bool,
+                    vol.Optional(
+                        CONF_SCRATCH_WINDOW_START,
+                        default=o.get(CONF_SCRATCH_WINDOW_START, DEFAULT_SCRATCH_WINDOW_START),
+                    ): TimeSelector(),
+                    vol.Optional(
+                        CONF_SCRATCH_WINDOW_END,
+                        default=o.get(CONF_SCRATCH_WINDOW_END, DEFAULT_SCRATCH_WINDOW_END),
+                    ): TimeSelector(),
                     vol.Optional(
                         CONF_AUTO_CLAIM, default=o.get(CONF_AUTO_CLAIM, DEFAULT_AUTO_CLAIM)
                     ): bool,

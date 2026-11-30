@@ -2,8 +2,8 @@
 
 Custom integration for Octopus Energy's **Octoplus** rewards scheme:
 
-- Scratches the weekly scratchcard automatically (or via a **Scratch now** button)
-- Claims scratchcard prizes automatically (optional)
+- Scratches the weekly scratchcard automatically at a random time inside a daily window (default 08:00–12:00), or via a **Scratch now** button
+- Claims scratchcard prizes automatically (optional), or via a **Claim scratchcard prize** button when auto-claim is off
 - Notifies about scratch results, new rewards (with voucher codes), new offers and completed stampcards
 - An **Octoplus card** (bundled, no other cards needed): offers with Claim buttons, active rewards with codes, points, spins and scratchcard
 - An `octoplus.claim_offer` action for automations
@@ -21,6 +21,7 @@ Copy `custom_components/octoplus` to `/config/custom_components/` (or add this r
 | Option | Default |
 |---|---|
 | Scratch automatically | off |
+| Auto-scratch window (random time between start / end) | 08:00–12:00 |
 | Claim prizes automatically | off |
 | Spin the wheel of fortune automatically | off |
 | Book Weekend Happy Hours automatically | off |
@@ -40,7 +41,7 @@ Copy `custom_components/octoplus` to `/config/custom_components/` (or add this r
 - `sensor.*_happy_hour_tokens`: Happy Hour tokens
 - `sensor.*_happy_hour`: start of your next booked Happy Hour; `slots` attribute lists this weekend's slots (code, start, end, capacity, booked)
 - `binary_sensor.*_happy_hour_active`: on during your booked Happy Hour (switches exactly on time) — use it to charge batteries/EVs
-- `button.*_scratch_now`, `button.*_spin_wheel`
+- `button.*_scratch_now`, `button.*_spin_wheel`, `button.*_claim_scratchcard_prize` (only when auto-claim is off)
 
 ## Card
 

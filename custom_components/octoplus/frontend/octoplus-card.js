@@ -86,6 +86,7 @@ class OctoplusCard extends HTMLElement {
       spins: pick("wheel_spins", "sensor", "wheel_spins"),
       scratch: pick("scratchcard", "sensor", "scratchcard"),
       scratchBtn: pick("scratch", "button", "scratch_now"),
+      claimPrizeBtn: pick("claim_prize", "button", "claim_scratchcard_prize"),
       spinBtn: pick("spin", "button", "spin_wheel"),
       happy: pick("happy_hour", "sensor", "happy_hour"),
     };
@@ -206,6 +207,7 @@ class OctoplusCard extends HTMLElement {
     const spins = st(ids.spins);
     const scratch = st(ids.scratch);
     const scratchBtn = st(ids.scratchBtn);
+    const claimPrizeBtn = st(ids.claimPrizeBtn);
     const spinBtn = st(ids.spinBtn);
 
     const chip = (icon, text, action) =>
@@ -218,8 +220,9 @@ class OctoplusCard extends HTMLElement {
     }
     if (scratch) {
       const canScratch = scratchBtn && scratchBtn.state !== "unavailable";
-      const label = canScratch ? "Scratch!" : hass.formatEntityState ? hass.formatEntityState(scratch) : scratch.state;
-      chips.push(chip("mdi:ticket-percent", label, canScratch ? ids.scratchBtn : null));
+      const canClaim = !canScratch && claimPrizeBtn && claimPrizeBtn.state !== "unavailable";
+      const label = canScratch ? "Scratch!" : canClaim ? "Claim prize" : hass.formatEntityState ? hass.formatEntityState(scratch) : scratch.state;
+      chips.push(chip(canClaim ? "mdi:gift-open" : "mdi:ticket-percent", label, canScratch ? ids.scratchBtn : canClaim ? ids.claimPrizeBtn : null));
     }
 
     const happy = st(ids.happy);

@@ -58,6 +58,11 @@ class ScratchcardSensor(OctoplusEntity, SensorEntity):
             "session_starts": s.get("startsAt"),
             "session_ends": s.get("endsAt"),
             "prize": describe_offer(card["offer"]) if card.get("offer") else None,
+            "auto_scratch_at": (
+                self.coordinator.next_auto_scratch.isoformat()
+                if self.coordinator.next_auto_scratch and not card
+                else None
+            ),
         }
 
 
